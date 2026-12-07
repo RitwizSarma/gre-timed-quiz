@@ -1,0 +1,810 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>GRE Quant Import Pilot</title>
+<style>
+  body { font: 1rem/1.5 system-ui,sans-serif; color: #182032; background: #f4f6fa; margin: 0 }
+  main { max-width: 56rem; margin: 2rem auto; padding: 0 1rem }
+  header, nav, #response { display: flex; align-items: center; flex-wrap: wrap; gap: .65rem }
+  header { justify-content: space-between }
+  main > header { position: sticky; top: 0; background: #f4f6fa; padding: .5rem 0; z-index: 1 }
+  h1 { margin: 0; font-size: 1.5rem }
+  h2 { font-size: 1.15rem }
+  section { background: white; border: 1px solid #d6dde8; border-radius: .75rem; padding: 1rem; margin-top: 1rem }
+  button, input, select, summary { font: inherit }
+  #quiz-mode { border: 0; padding: 0; margin: 0 0 .75rem }
+  #quiz-mode label { display: inline-block; margin-right: .85rem }
+  #book-set { max-width: 100% }
+  #start-error { color: #9b261d }
+  button { padding: .45rem .65rem }
+  button, summary { cursor: pointer }
+  button:disabled { cursor: default }
+  :focus-visible { outline: 3px solid #315fa0; outline-offset: 2px }
+  #question-picker { margin-top: .75rem }
+  #question-picker summary { width: fit-content; padding: .3rem 0 }
+  #question-grid, #calc-keys { display: grid; gap: .35rem }
+  #question-grid { grid-template-columns: repeat(auto-fill, minmax(2.75rem, 1fr)); max-height: 14rem; overflow: auto; padding: .25rem }
+  #question-grid button { border: 1px solid #abb8cb; border-radius: .35rem; background: white; color: #182032; padding: .25rem }
+  #question-grid button[data-attempted="true"] { background: #d8f1e6; border-color: #42755d }
+  #question-grid button[aria-current="step"] { box-shadow: inset 0 0 0 2px #315fa0 }
+  #time-left { font-variant-numeric: tabular-nums; font-weight: bold; white-space: nowrap }
+  #time-left[data-low] { color: #9b261d }
+  #submit-dialog { max-width: min(24rem, calc(100% - 3rem)); border: 1px solid #abb8cb; border-radius: .65rem }
+  #submit-dialog::backdrop { background: #18203265 }
+  #storage-note { color: #9b261d }
+  #score-breakdown { display: grid; grid-template-columns: repeat(auto-fit, minmax(8.5rem, 1fr)); gap: .5rem; margin: 1rem 0; padding: 0; list-style: none }
+  #score-breakdown button { width: 100%; height: 100%; text-align: left; border: 1px solid #abb8cb; border-radius: .35rem }
+  [data-result="correct"] { background: #e0f2e9 }
+  [data-result="incorrect"] { background: #fce8e5 }
+  [data-result="unanswered"] { background: #f4f6fa }
+  #review-result { width: fit-content; padding: .25rem .65rem; border-radius: .35rem }
+  #review-answer { border-top: 1px solid #d6dde8; padding-top: .75rem }
+  #calculator {
+    position: fixed; bottom: .75rem; right: .75rem; z-index: 1; box-sizing: border-box;
+    width: min(19rem, calc(100vw - 1.5rem)); max-height: calc(100vh - 1.5rem); overflow: auto;
+    background: white; border: 1px solid #abb8cb; border-radius: .65rem; padding: .75rem;
+    box-shadow: 0 6px 24px #18203230;
+  }
+  #calculator h2 { margin: 0 }
+  #calc-display { box-sizing: border-box; width: 100%; text-align: right; margin-top: .6rem; padding: .5rem }
+  #calc-keys { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  #calc-status { min-height: 1.25rem; margin: .25rem 0; font-size: .875rem }
+  #calc-transfer { width: 100%; margin-top: .4rem }
+  #shared img, #prompt img { display: block; max-width: 100%; max-height: 34rem; object-fit: contain; object-position: left }
+  #shared { margin-bottom: 1rem }
+  #prompt, #shared { overflow: auto }
+  #question[data-zoomed] img { max-width: none; max-height: none }
+  #response { margin-top: 1rem }
+  #response fieldset { border: 0; margin: 0; padding: 0 }
+  #response label { display: inline-block; margin-right: .7rem }
+  #response input[type=text] { width: 7rem }
+  #response input[type=text]:disabled { opacity: 1; color: #182032 }
+  #question-source { color: #525f74; font-size: .82rem; margin: 1rem 0 0 }
+</style>
+<main>
+  <header>
+    <h1 id="page-title">GRE Quant Import Pilot</h1>
+    <span id="time-left" role="timer" aria-label="Time remaining" hidden></span>
+  </header>
+  <p id="storage-note" role="status" hidden>Your browser blocked local storage. Keep this page open to preserve the attempt.</p>
+  <section id="quiz-start" aria-labelledby="start-title" hidden>
+    <h2 id="start-title">Quantitative Reasoning</h2>
+    <fieldset id="quiz-mode" hidden>
+      <legend>Quiz mode</legend>
+      <label><input type="radio" name="quiz-mode" value="random" checked> Random Quiz</label>
+      <label><input type="radio" name="quiz-mode" value="book"> Book sets</label>
+    </fieldset>
+    <label id="book-set-field" hidden>Practice set <select id="book-set"></select></label>
+    <p id="section-length"></p>
+    <p id="start-error" role="alert" hidden></p>
+    <p>The timer starts when you begin. You can skip, mark, and revisit questions while time remains.</p>
+    <button id="start-button">Start section</button>
+  </section>
+  <section id="quiz-finish" aria-labelledby="finish-title" hidden>
+    <h2 id="finish-title" tabindex="-1">Section submitted</h2>
+    <p id="finish-summary"></p>
+    <p id="finish-score"><strong id="score-correct"></strong> · <span id="score-incorrect"></span> · <span id="score-unanswered"></span></p>
+    <ol id="score-breakdown" aria-label="Results by question"></ol>
+    <button id="restart-button">Return to start</button>
+  </section>
+  <div id="quiz-workspace" hidden>
+  <nav aria-label="Questions">
+    <button id="back-to-results" hidden>Back to results</button>
+    <button id="previous">Previous</button>
+    <button id="next">Next</button>
+    <button id="zoom" aria-pressed="false">Original image size</button>
+    <button id="calc-toggle" aria-expanded="false" aria-controls="calculator">Calculator</button>
+    <button id="mark-button" aria-pressed="false" hidden>Mark for review</button>
+    <button id="submit-button" hidden>Submit section</button>
+  </nav>
+  <details id="question-picker">
+    <summary>Questions · <span id="attempt-count">0 attempted</span></summary>
+    <div id="question-grid" role="group" aria-label="Jump to a question"></div>
+  </details>
+  <section id="question" aria-labelledby="title">
+    <h2 id="title" tabindex="-1"></h2>
+    <p id="review-result" hidden></p>
+    <div id="shared"></div>
+    <div id="prompt"></div>
+    <div id="response"></div>
+    <p id="review-answer" hidden><strong>Correct answer</strong> <span id="review-answer-value"></span></p>
+    <p id="question-source"></p>
+  </section>
+  </div>
+  <aside id="calculator" aria-labelledby="calc-title" hidden>
+    <header>
+      <h2 id="calc-title">Calculator</h2>
+      <button id="calc-close" aria-label="Close calculator">Close</button>
+    </header>
+    <input id="calc-display" aria-label="Calculation" inputmode="decimal" autocomplete="off" maxlength="100">
+    <p id="calc-status" role="status"></p>
+    <div id="calc-keys" role="group" aria-label="Calculator keys">
+      <button data-action="memory-clear" aria-label="Clear memory">MC</button>
+      <button data-action="memory-recall" aria-label="Recall memory">MR</button>
+      <button data-action="memory-add" aria-label="Add to memory">M+</button>
+      <button data-action="clear">Clear</button>
+      <button data-key="(">(</button><button data-key=")">)</button>
+      <button data-action="sqrt" aria-label="Square root">√</button>
+      <button data-action="backspace" aria-label="Backspace">⌫</button>
+      <button data-key="7">7</button><button data-key="8">8</button><button data-key="9">9</button>
+      <button data-key="/" aria-label="Divide">÷</button>
+      <button data-key="4">4</button><button data-key="5">5</button><button data-key="6">6</button>
+      <button data-key="*" aria-label="Multiply">×</button>
+      <button data-key="1">1</button><button data-key="2">2</button><button data-key="3">3</button>
+      <button data-key="-" aria-label="Subtract">−</button>
+      <button data-key="0">0</button><button data-key="." aria-label="Decimal point">.</button>
+      <button data-action="equals" aria-label="Equals">=</button>
+      <button data-key="+" aria-label="Add">+</button>
+    </div>
+    <button id="calc-transfer">Use result as answer</button>
+  </aside>
+  <dialog id="submit-dialog" aria-labelledby="submit-title">
+    <h2 id="submit-title">Submit this section?</h2>
+    <p id="submit-summary"></p>
+    <form method="dialog">
+      <button value="cancel" autofocus>Keep working</button>
+      <button value="submit">Submit section</button>
+    </form>
+  </dialog>
+</main>
+<script id="bank" type="application/json">__PILOT_DATA__</script>
+<script>
+const bank = JSON.parse(document.getElementById("bank").textContent);
+const picker = document.getElementById("question-picker");
+const grid = document.getElementById("question-grid");
+const attemptCount = document.getElementById("attempt-count");
+const title = document.getElementById("title");
+const previous = document.getElementById("previous");
+const next = document.getElementById("next");
+const question = document.getElementById("question");
+const zoom = document.getElementById("zoom");
+const timed = bank.quiz;
+const questionPool = new Map(bank.questions.map(question => [question.id, question]));
+let questions = bank.questions;
+let selectors = [];
+const responses = new Map();
+const marks = new Set();
+let deadline = null;
+let finishReason = null;
+let reviewing = false;
+let currentIndex = 0;
+const workspace = document.getElementById("quiz-workspace");
+const startScreen = document.getElementById("quiz-start");
+const finishScreen = document.getElementById("quiz-finish");
+const timer = document.getElementById("time-left");
+const questionSource = document.getElementById("question-source");
+const markButton = document.getElementById("mark-button");
+const submitButton = document.getElementById("submit-button");
+const submitDialog = document.getElementById("submit-dialog");
+const backToResults = document.getElementById("back-to-results");
+const reviewResult = document.getElementById("review-result");
+const reviewAnswer = document.getElementById("review-answer");
+const reviewAnswerValue = document.getElementById("review-answer-value");
+const storageKey = timed ? `gre-timed-quiz:${timed.id}` : "";
+const labels = {
+  quantitative_comparison: "Quantitative comparison",
+  single_select: "Select one",
+  multi_select: "Select all that apply",
+  numeric_entry: "Numeric entry",
+};
+const qcLabels = [
+  "Quantity A is greater",
+  "Quantity B is greater",
+  "The two quantities are equal",
+  "The relationship cannot be determined",
+];
+
+function buildSelectors() {
+  grid.replaceChildren();
+  selectors = questions.map((item, index) => {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.addEventListener("click", () => {
+      if (!navigateTo(index)) return;
+      picker.open = false;
+      title.focus();
+    });
+    grid.append(button);
+    return button;
+  });
+}
+
+function shuffle(items) {
+  const shuffled = [...items];
+  for (let i = shuffled.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [shuffled[i], shuffled[j]] = [shuffled[j], shuffled[i]];
+  }
+  return shuffled;
+}
+
+function sampleQuestions(pool, count) {
+  const blocks = new Map();
+  for (const item of pool) {
+    const key = item.shared_material_id || item.id;
+    if (!blocks.has(key)) blocks.set(key, []);
+    blocks.get(key).push(item);
+  }
+
+  let available = shuffle([...blocks.values()].filter(block => block.every(item => item.topic)));
+  const selected = [];
+  let remaining = count;
+
+  function take(block) {
+    selected.push(block);
+    remaining -= block.length;
+    available = available.filter(candidate => candidate !== block);
+  }
+
+  const topics = new Set(available.map(block => block[0].topic));
+  for (const topic of topics) {
+    const block = available.find(candidate => candidate[0].topic === topic && candidate.length <= remaining);
+    if (block) take(block);
+  }
+  for (const block of available) {
+    if (block.length <= remaining) take(block);
+    if (remaining === 0) break;
+  }
+  if (remaining > 0) return [];
+  return shuffle(selected).flat();
+}
+
+function isAttempted(item) {
+  const saved = responses.get(item.id) ?? {};
+  return Object.values(saved).some(value =>
+    typeof value === "string" ? value.trim() !== "" : value === true
+  );
+}
+
+function parseInteger(value) {
+  const text = (value ?? "").trim().replaceAll("−", "-");
+  return text.length <= 100 && /^[+-]?\d+$/.test(text) ? BigInt(text) : null;
+}
+
+function parseFraction(numerator, denominator) {
+  const top = parseInteger(numerator);
+  const bottom = parseInteger(denominator);
+  return top === null || bottom === null || bottom === 0n ? null : [top, bottom];
+}
+
+function parseDecimal(value) {
+  let text = (value ?? "").trim().replaceAll("−", "-");
+  if (text.length > 100) return null;
+  if (/^[+-]?\d{1,3}(?:,\d{3})+(?:\.\d*)?(?:e[+-]?\d+)?$/i.test(text)) {
+    text = text.replaceAll(",", "");
+  }
+  const match = /^([+-]?)(\d*)(?:\.(\d*))?(?:e([+-]?\d+))?$/i.exec(text);
+  if (!match || !(match[2] || match[3])) return null;
+  const exponent = Number(match[4] ?? 0);
+  if (Math.abs(exponent) > 300) return null;
+  const decimals = match[3] ?? "";
+  const scale = decimals.length - exponent;
+  const numerator = BigInt((match[1] === "-" ? "-" : "") + match[2] + decimals);
+  return scale >= 0 ? [numerator, 10n ** BigInt(scale)] : [numerator * 10n ** BigInt(-scale), 1n];
+}
+
+function correctResponse(item, answer, saved) {
+  if (item.type === "multi_select") {
+    const selected = item.choice_ids.filter(id => saved[id] === true);
+    return selected.length === answer.choice_ids.length && selected.every(id => answer.choice_ids.includes(id));
+  }
+  if (item.type !== "numeric_entry") return answer.choice_ids[0] === saved.selected;
+
+  const fraction = item.response_format === "fraction";
+  const actual = fraction ? parseFraction(saved.Numerator, saved.Denominator) : parseDecimal(saved.Value);
+  const expected = fraction
+    ? parseFraction(...(answer.value.includes("/") ? answer.value.split("/") : [answer.value, "1"]))
+    : parseDecimal(answer.value);
+  return actual && expected && actual[0] * expected[1] === expected[0] * actual[1];
+}
+
+function questionResult(item) {
+  if (!isAttempted(item)) return "unanswered";
+  return correctResponse(item, bank.answer_key[item.id], responses.get(item.id)) ? "correct" : "incorrect";
+}
+
+function answerLabel(item) {
+  const answer = bank.answer_key[item.id];
+  if (item.type === "numeric_entry") return answer.value;
+  if (item.type === "quantitative_comparison") {
+    const choice = answer.choice_ids[0];
+    return `${choice}. ${qcLabels[item.choice_ids.indexOf(choice)]}`;
+  }
+  return answer.choice_ids.join(", ");
+}
+
+function gradeSection() {
+  const score = {correct: 0, incorrect: 0, unanswered: 0, results: questions.map(questionResult)};
+  for (const result of score.results) {
+    score[result]++;
+  }
+  return score;
+}
+
+function updateQuestionSelector() {
+  let attemptedCount = 0;
+  questions.forEach((item, index) => {
+    const attempted = isAttempted(item);
+    const marked = marks.has(item.id);
+    if (attempted) attemptedCount++;
+    const button = selectors[index];
+    button.textContent = `${index + 1}${attempted ? " ✓" : ""}${marked ? " ★" : ""}`;
+    button.dataset.attempted = String(attempted);
+    button.setAttribute("aria-label", `Question ${index + 1}, ${attempted ? "attempted" : "unattempted"}${marked ? ", marked for review" : ""}`);
+    if (index === currentIndex) button.setAttribute("aria-current", "step");
+    else button.removeAttribute("aria-current");
+  });
+  attemptCount.textContent = `${attemptedCount} of ${questions.length} attempted`;
+  const marked = marks.has(questions[currentIndex].id);
+  markButton.textContent = marked ? "Unmark question" : "Mark for review";
+  markButton.setAttribute("aria-pressed", String(marked));
+}
+
+function showImage(target, file, alt) {
+  target.replaceChildren();
+  const files = Array.isArray(file) ? file : file ? [file] : [];
+  for (const [index, name] of files.entries()) {
+    const image = new Image();
+    image.src = bank.assets[name];
+    image.alt = files.length > 1 ? `${alt}, part ${index + 1}` : alt;
+    target.append(image);
+  }
+}
+
+function render() {
+  const index = currentIndex;
+  const item = questions[index];
+  previous.disabled = index === 0;
+  next.disabled = index === questions.length - 1;
+  title.textContent = `Question ${index + 1} of ${questions.length} · ${labels[item.type]}`;
+  reviewResult.hidden = !reviewing;
+  reviewAnswer.hidden = !reviewing;
+  if (reviewing) {
+    const result = questionResult(item);
+    reviewResult.dataset.result = result;
+    reviewResult.textContent = result[0].toUpperCase() + result.slice(1);
+    reviewAnswerValue.textContent = answerLabel(item);
+  }
+  const chart = bank.shared_material[item.shared_material_id];
+  const source = item.source;
+  const book = {ets: "ETS", manhattan: "Manhattan Prep"}[source.book] ?? "Source";
+  const pages = [...new Set((source.crops ?? [{page: source.page}]).map(crop => crop.page))];
+  const pageLabel = pages.length > 1 ? `PDF pp. ${pages.join(", ")}` : `PDF p. ${pages[0]}`;
+  const originalNumber = source.number == null ? "" : ` · Book question ${source.number}`;
+  const chartPage = chart?.source?.page;
+  const chartLocation = chartPage && !pages.includes(chartPage) ? ` · Shared chart p. ${chartPage}` : "";
+  questionSource.textContent = source.book === "demo" ? "Original practice question" : `${book} · ${pageLabel}${originalNumber}${chartLocation}`;
+  const shared = document.getElementById("shared");
+  if (shared.dataset.asset !== (chart?.image || "")) {
+    showImage(shared, chart?.image, "Shared chart and table");
+    shared.dataset.asset = chart?.image || "";
+  }
+  showImage(document.getElementById("prompt"), item.images || item.image, "Printed question and its answer choices, if applicable");
+  const area = document.getElementById("response");
+  const fieldset = document.createElement("fieldset");
+  const legend = document.createElement("legend");
+  legend.textContent = reviewing ? "Your submitted response" : "Your response";
+  fieldset.append(legend);
+  const fields = item.choice_ids.length ? item.choice_ids :
+    item.response_format === "fraction" ? ["Numerator", "Denominator"] : ["Value"];
+  const saved = responses.get(item.id) ?? {};
+  if (!reviewing) responses.set(item.id, saved);
+  fields.forEach((field, index) => {
+    const label = document.createElement("label");
+    const input = document.createElement("input");
+    input.type = item.choice_ids.length ? (item.type === "multi_select" ? "checkbox" : "radio") : "text";
+    input.name = input.type === "radio" ? item.id : field;
+    input.autocomplete = "off";
+    if (input.type === "text") {
+      input.inputMode = item.response_format === "fraction" ? "numeric" : "decimal";
+      input.value = saved[field] ?? "";
+      label.append(field + " ", input);
+    } else {
+      input.checked = input.type === "radio" ? saved.selected === field : Boolean(saved[field]);
+      const text = item.type === "quantitative_comparison" ? `${field}. ${qcLabels[index]}` : field;
+      label.append(input, " " + text);
+    }
+    input.addEventListener("input", () => {
+      if (!canWork()) return;
+      if (input.type === "radio") saved.selected = field;
+      else saved[field] = input.type === "checkbox" ? input.checked : input.value;
+      updateQuestionSelector();
+      saveAttempt();
+    });
+    fieldset.append(label);
+  });
+  if (reviewing) {
+    fieldset.disabled = true;
+    if (isAttempted(item)) {
+      area.replaceChildren(fieldset);
+    } else {
+      const unanswered = document.createElement("p");
+      unanswered.textContent = "No response submitted.";
+      area.replaceChildren(unanswered);
+    }
+  } else {
+    const clear = document.createElement("button");
+    clear.type = "button";
+    clear.textContent = "Clear response";
+    clear.addEventListener("click", () => {
+      if (!canWork()) return;
+      responses.delete(item.id);
+      saveAttempt();
+      render();
+      area.querySelector("input").focus();
+    });
+    area.replaceChildren(fieldset, clear);
+  }
+  document.getElementById("calc-transfer").disabled =
+    item.type !== "numeric_entry" || item.response_format === "fraction";
+  updateQuestionSelector();
+}
+
+function navigateTo(index) {
+  if ((!reviewing && !canWork()) || index < 0 || index >= questions.length) return false;
+  currentIndex = index;
+  render();
+  if (!reviewing) saveAttempt();
+  return true;
+}
+
+previous.addEventListener("click", () => navigateTo(currentIndex - 1));
+next.addEventListener("click", () => navigateTo(currentIndex + 1));
+zoom.addEventListener("click", () => {
+  zoom.setAttribute("aria-pressed", String(question.toggleAttribute("data-zoomed")));
+});
+
+// Parse arithmetic without executing the expression as JavaScript.
+function evaluateCalculation(expression) {
+  const source = expression.replace(/\s/g, "").replaceAll("×", "*")
+    .replaceAll("÷", "/").replaceAll("−", "-");
+  const tokens = source.match(/(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?|[()+*/-]/gi) ?? [];
+  if (!source || tokens.join("") !== source) throw new Error("Enter a valid calculation.");
+  let i = 0;
+
+  function atom() {
+    const token = tokens[i++];
+    if (token === "+") return atom();
+    if (token === "-") return -atom();
+    if (token === "(") {
+      const value = sum();
+      if (tokens[i++] !== ")") throw new Error("Close the parentheses.");
+      return value;
+    }
+    if (!token || !/^\.?\d/.test(token)) throw new Error("Enter a number.");
+    return Number(token);
+  }
+
+  function product() {
+    let value = atom();
+    while (tokens[i] === "*" || tokens[i] === "/") {
+      const operator = tokens[i++];
+      const operand = atom();
+      if (operator === "/" && operand === 0) throw new Error("Cannot divide by zero.");
+      value = operator === "*" ? value * operand : value / operand;
+    }
+    return value;
+  }
+
+  function sum() {
+    let value = product();
+    while (tokens[i] === "+" || tokens[i] === "-") {
+      const operator = tokens[i++];
+      const operand = product();
+      value = operator === "+" ? value + operand : value - operand;
+    }
+    return value;
+  }
+
+  const result = sum();
+  if (i !== tokens.length) throw new Error("Check the calculation.");
+  if (!Number.isFinite(result)) throw new Error("Result is out of range.");
+  return result;
+}
+
+const calculator = document.getElementById("calculator");
+const calcToggle = document.getElementById("calc-toggle");
+const display = document.getElementById("calc-display");
+const calcStatus = document.getElementById("calc-status");
+let memory = 0;
+let showingResult = false;
+
+function setCalculator(open) {
+  if (open && !canWork()) return;
+  calculator.hidden = !open;
+  calcToggle.setAttribute("aria-expanded", String(open));
+  if (open) display.focus();
+  else calcToggle.focus();
+}
+
+function formatResult(value) {
+  if (!Number.isFinite(value)) throw new Error("Result is out of range.");
+  return String(Number(value.toPrecision(12)));
+}
+
+function insertKey(key) {
+  if (showingResult && /^[\d.(]/.test(key)) display.value = "";
+  showingResult = false;
+  const start = display.selectionStart;
+  const end = display.selectionEnd;
+  if (display.value.length - (end - start) + key.length > display.maxLength) return;
+  display.setRangeText(key, start, end, "end");
+}
+
+function calculate(action) {
+  calcStatus.textContent = "";
+  try {
+    if (action === "clear") {
+      display.value = "";
+      showingResult = false;
+    } else if (action === "backspace") {
+      const start = display.selectionStart;
+      const end = display.selectionEnd;
+      display.setRangeText("", start === end ? Math.max(0, start - 1) : start, end, "end");
+      showingResult = false;
+    } else if (action === "memory-clear") {
+      memory = 0;
+      calcStatus.textContent = "Memory cleared.";
+    } else if (action === "memory-recall") {
+      const value = formatResult(memory);
+      if (!display.value || showingResult) display.value = value;
+      else insertKey(memory < 0 ? `(${value})` : value);
+      display.setSelectionRange(display.value.length, display.value.length);
+      showingResult = false;
+    } else {
+      const value = evaluateCalculation(display.value);
+      if (action === "memory-add") {
+        formatResult(memory + value);
+        memory += value;
+        calcStatus.textContent = "Added to memory.";
+        return;
+      }
+      if (action === "sqrt" && value < 0) throw new Error("Square root needs a nonnegative value.");
+      display.value = formatResult(action === "sqrt" ? Math.sqrt(value) : value);
+      showingResult = true;
+    }
+  } catch (error) {
+    calcStatus.textContent = error.message;
+  }
+}
+
+calcToggle.addEventListener("click", () => setCalculator(calculator.hidden));
+document.getElementById("calc-close").addEventListener("click", () => setCalculator(false));
+document.getElementById("calc-keys").addEventListener("mousedown", event => {
+  if (event.target.closest("button")) event.preventDefault();
+});
+document.getElementById("calc-keys").addEventListener("click", event => {
+  const key = event.target.closest("button");
+  if (!key) return;
+  if (key.dataset.key) {
+    calcStatus.textContent = "";
+    insertKey(key.dataset.key);
+  } else {
+    calculate(key.dataset.action);
+  }
+});
+display.addEventListener("input", () => {
+  showingResult = false;
+  calcStatus.textContent = "";
+});
+display.addEventListener("beforeinput", event => {
+  if (showingResult && event.inputType === "insertText" && /^[\d.(]/.test(event.data ?? "")
+      && display.selectionStart === display.value.length) {
+    display.select();
+  }
+});
+calculator.addEventListener("keydown", event => {
+  if (event.key === "Escape") {
+    event.preventDefault();
+    setCalculator(false);
+  } else if (event.target === display && ["Enter", "="].includes(event.key)) {
+    event.preventDefault();
+    calculate("equals");
+  }
+});
+document.getElementById("calc-transfer").addEventListener("click", () => {
+  if (!canWork()) return;
+  calculate("equals");
+  if (calcStatus.textContent) return;
+  const answer = document.querySelector("#response input[type=text]");
+  answer.value = display.value;
+  answer.dispatchEvent(new Event("input"));
+  setCalculator(false);
+  answer.focus();
+});
+
+function saveAttempt() {
+  if (!timed || deadline === null) return;
+  try {
+    localStorage.setItem(storageKey, JSON.stringify({
+      deadline, finishReason, currentIndex, questionIds: questions.map(item => item.id),
+      responses: [...responses], marks: [...marks],
+    }));
+  } catch {
+    document.getElementById("storage-note").hidden = false;
+  }
+}
+
+function restoreAttempt() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(storageKey));
+    if (!(Number.isFinite(saved?.deadline) && Array.isArray(saved.responses) && Array.isArray(saved.marks))) return;
+    const ids = saved.questionIds ?? timed.legacy_ids ?? [...questionPool.keys()];
+    if (!Array.isArray(ids) || !ids.length || new Set(ids).size !== ids.length ||
+        !ids.every(id => questionPool.has(id))) return;
+    const included = new Set(ids);
+    for (const [id, value] of saved.responses) {
+      if (included.has(id) && value && typeof value === "object") responses.set(id, value);
+    }
+    for (const id of saved.marks) if (included.has(id)) marks.add(id);
+    questions = ids.map(id => questionPool.get(id));
+    deadline = saved.deadline;
+    finishReason = ["early", "expired"].includes(saved.finishReason) ? saved.finishReason : null;
+    if (Number.isInteger(saved.currentIndex) && questions[saved.currentIndex]) currentIndex = saved.currentIndex;
+  } catch {
+    responses.clear();
+    marks.clear();
+  }
+}
+
+function showScreen() {
+  const started = deadline !== null;
+  startScreen.hidden = !timed || started;
+  workspace.hidden = Boolean(timed && (!started || (finishReason && !reviewing)));
+  finishScreen.hidden = !finishReason || reviewing;
+  timer.hidden = !timed || workspace.hidden || reviewing;
+  picker.hidden = reviewing;
+  backToResults.hidden = !reviewing;
+  markButton.hidden = !timed || reviewing;
+  submitButton.hidden = !timed || reviewing;
+  calcToggle.hidden = reviewing;
+  if (!finishScreen.hidden) {
+    const reason = finishReason === "expired" ? "Time expired." : "You submitted early.";
+    const score = gradeSection();
+    document.getElementById("finish-summary").textContent = reason;
+    document.getElementById("score-correct").textContent = `${score.correct} of ${questions.length} correct`;
+    document.getElementById("score-incorrect").textContent = `${score.incorrect} incorrect`;
+    document.getElementById("score-unanswered").textContent = `${score.unanswered} unanswered`;
+    const entries = score.results.map((result, index) => {
+      const entry = document.createElement("li");
+      const button = document.createElement("button");
+      button.type = "button";
+      button.dataset.result = result;
+      button.textContent = `Question ${index + 1} · ${result}`;
+      button.addEventListener("click", () => {
+        reviewing = true;
+        currentIndex = index;
+        showScreen();
+        title.focus();
+      });
+      entry.append(button);
+      return entry;
+    });
+    document.getElementById("score-breakdown").replaceChildren(...entries);
+  } else if (!workspace.hidden) {
+    render();
+  }
+}
+
+backToResults.addEventListener("click", () => {
+  reviewing = false;
+  showScreen();
+  document.querySelectorAll("#score-breakdown button")[currentIndex].focus();
+});
+
+function finishAttempt(reason) {
+  finishReason = reason;
+  if (submitDialog.open) submitDialog.close("expired");
+  calculator.hidden = true;
+  calcToggle.setAttribute("aria-expanded", "false");
+  saveAttempt();
+  showScreen();
+  document.getElementById("finish-title").focus();
+}
+
+function canWork() {
+  if (!timed) return true;
+  if (deadline === null || finishReason) return false;
+  if (Date.now() < deadline) return true;
+  finishAttempt("expired");
+  return false;
+}
+
+function tick() {
+  if (!canWork()) return;
+  const seconds = Math.max(0, Math.ceil((deadline - Date.now()) / 1000));
+  const label = `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
+  if (timer.textContent !== label) timer.textContent = label;
+  timer.toggleAttribute("data-low", seconds <= 60);
+}
+
+if (timed) {
+  document.title = "GRE Quant Rehearsal";
+  document.getElementById("page-title").textContent = document.title;
+  const mode = document.getElementById("quiz-mode");
+  const setField = document.getElementById("book-set-field");
+  const setPicker = document.getElementById("book-set");
+  const startError = document.getElementById("start-error");
+  const bookSets = timed.book_sets ?? [];
+  for (const set of bookSets) setPicker.add(new Option(set.label, set.id));
+  mode.hidden = bookSets.length === 0;
+
+  function selectedSet() {
+    return mode.querySelector("input:checked").value === "book"
+      ? bookSets.find(set => set.id === setPicker.value) : null;
+  }
+
+  function describeSelection() {
+    const set = selectedSet();
+    setField.hidden = !set;
+    startError.hidden = true;
+    const count = set?.question_ids.length ?? timed.random_count ?? questions.length;
+    document.getElementById("section-length").textContent =
+      `${count} questions · ${(set?.seconds ?? timed.seconds) / 60} minutes`;
+  }
+
+  mode.addEventListener("change", describeSelection);
+  setPicker.addEventListener("change", describeSelection);
+  restoreAttempt();
+  describeSelection();
+  document.getElementById("start-button").addEventListener("click", () => {
+    if (deadline !== null) return;
+    const set = selectedSet();
+    if (set) questions = set.question_ids.map(id => questionPool.get(id));
+    else if (timed.random_count) questions = sampleQuestions([...questionPool.values()], timed.random_count);
+    if (!questions.length) {
+      startError.textContent = "There aren’t enough questions to build this section.";
+      startError.hidden = false;
+      return;
+    }
+    buildSelectors();
+    deadline = Date.now() + (set?.seconds ?? timed.seconds) * 1000;
+    saveAttempt();
+    showScreen();
+    tick();
+    title.focus();
+  });
+  document.getElementById("restart-button").addEventListener("click", () => {
+    try { localStorage.removeItem(storageKey); } catch {}
+    deadline = null;
+    finishReason = null;
+    currentIndex = 0;
+    marks.clear();
+    responses.clear();
+    memory = 0;
+    display.value = "";
+    calcStatus.textContent = "";
+    showingResult = false;
+    picker.open = false;
+    questions = [...questionPool.values()];
+    describeSelection();
+    showScreen();
+    document.getElementById("start-button").focus();
+  });
+  markButton.addEventListener("click", () => {
+    if (!canWork()) return;
+    const id = questions[currentIndex].id;
+    if (!marks.delete(id)) marks.add(id);
+    updateQuestionSelector();
+    saveAttempt();
+  });
+  submitButton.addEventListener("click", () => {
+    if (!canWork()) return;
+    const remaining = questions.filter(item => !isAttempted(item)).length;
+    document.getElementById("submit-summary").textContent =
+      `${remaining} unattempted ${remaining === 1 ? "question" : "questions"}.`;
+    submitDialog.showModal();
+  });
+  submitDialog.addEventListener("close", () => {
+    if (submitDialog.returnValue === "submit" && canWork()) finishAttempt("early");
+    submitDialog.returnValue = "";
+  });
+  window.setInterval(tick, 250);
+  document.addEventListener("visibilitychange", tick);
+  tick();
+}
+buildSelectors();
+showScreen();
+</script>
+</html>

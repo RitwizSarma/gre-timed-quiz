@@ -1,0 +1,11 @@
+*
+!/.gitignore
+!/AGENTS.md
+!/README.md
+!/build_demo.py
+!/build_quiz.py
+!/import_expansion.py
+!/import_pilot.py
+!/import_topics.py
+!/pilot_preview.html
+!/index.html
