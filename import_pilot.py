@@ -3,12 +3,15 @@ import argparse
 import base64
 from dataclasses import dataclass
 from fractions import Fraction
+from functools import lru_cache
 import json
 from pathlib import Path
 import re
 import subprocess
 import tempfile
 import xml.etree.ElementTree as ET
+
+from ets_mixed import MIXED_EXPLANATIONS, topic_for_mixed
 
 ROOT = Path(__file__).resolve().parent
 DPI = 200
@@ -142,6 +145,68 @@ def page_layout(book, page):
     return next(root.iterfind(".//{*}page"))
 
 
+@dataclass(frozen=True)
+class Line:
+    x: float
+    y: float
+    bottom: float
+    text: str
+
+
+@lru_cache
+def layout(book, page):
+    return page_layout(book, page)
+
+
+@lru_cache
+def lines(book, page):
+    rows = []
+    for node in layout(book, page).iterfind(".//{*}line"):
+        words = " ".join(word.text or "" for word in node.iterfind("{*}word"))
+        rows.append(Line(float(node.get("xMin")), float(node.get("yMin")),
+                         float(node.get("yMax")), words))
+    return sorted(rows, key=lambda row: (row.y, row.x))
+
+
+def anchors(book, pages, expected):
+    found = {}
+    for page in pages:
+        for row in lines(book, page):
+            number = re.match(r"^(\d+)\.(?:\s|$)", row.text)
+            if not number or (book == "manhattan" and row.x > 20):
+                continue
+            n = int(number[1])
+            if n not in expected:
+                continue
+            if n in found:
+                raise ValueError(f"{book}:{page}:{n}: DUPLICATE_ANCHOR")
+            found[n] = (page, row)
+    if sorted(found) != list(expected):
+        raise ValueError(f"{book}: ANCHOR_COUNT_MISMATCH")
+    return found
+
+
+def mixed_explanations(section):
+    pages = MIXED_EXPLANATIONS[section]
+    found = anchors("ets", pages, range(1, 26))
+    excerpts = {}
+    for number, (page, anchor) in found.items():
+        if number == 25:
+            end_page, end_y = pages[-1], 721
+        else:
+            end_page, next_anchor = found[number + 1]
+            end_y = next_anchor.y
+        excerpts[number] = "\n".join(
+            row.text
+            for p in range(page, end_page + 1)
+            for row in lines("ets", p)
+            if 45 <= row.y < 721
+            and (p != page or row.y >= anchor.y)
+            and (p != end_page or row.y < end_y)
+        )
+    return excerpts
+
+
 def verify_anchor(layout, item, item_id):
     for line in layout.iterfind(".//{*}line"):
         words = list(line.iterfind("{*}word"))
@@ -192,6 +257,8 @@ def build(directory):
     directory.mkdir(parents=True, exist_ok=True)
     bank = {"questions": [], "shared_material": {}, "sets": {}, "assets": []}
     layouts = {}
+    topic_flags = []
+    explanations = mixed_explanations("mixed-1")
 
     def layout(book, page):
         if (book, page) not in layouts:
@@ -219,12 +286,29 @@ def build(directory):
             verify_anchor(layout(book, item.page), item, item_id)
             answer = answer_for(book, item, keys, item_id)
             box = (item.left, item.top, item.right, item.bottom)
+            item_topic = topic
+            subtopics = [subtopic] if subtopic else []
+            topic_source = "chapter" if topic else None
+            if section == "mixed-1":
+                rows = [row for row in lines(book, item.page)
+                        if item.top <= row.y < item.bottom and item.left <= row.x < item.right]
+                anchor = next(row for row in rows if NUMBER.match(row.text)
+                              and int(NUMBER.match(row.text)[1]) == item.number)
+                choice_top = next((row.y for row in rows
+                                   if 20.5 <= row.x - anchor.x <= 29 and row.y > anchor.y
+                                   and re.match(r"^A(?:\s|$)", row.text)), item.bottom)
+                prompt = "\n".join(row.text for row in rows if row.y < choice_top and row.x < 470)
+                item_topic, subtopics, topic_source, needs_review = topic_for_mixed(
+                    prompt, item.shared, explanations[item.number]
+                )
+                if needs_review:
+                    topic_flags.append({"id": item_id, "page": item.page, "reason": "AMBIGUOUS_TOPIC"})
             bank["questions"].append({
                 "id": item_id,
                 "source": {"book": book, "section": section, "number": item.number,
                            "page": item.page, "answer_page": answer_page, "crop": box},
-                "topic": topic, "subtopics": [subtopic] if subtopic else [],
-                "topic_source": "chapter" if topic else None,
+                "topic": item_topic, "subtopics": subtopics,
+                "topic_source": topic_source,
                 "type": NUMBER_ENTRY if item.kind == FRACTION else item.kind,
                 "response_format": answer.get("format"),
                 "choice_ids": list(CHOICES[:item.choice_count]),
@@ -244,6 +328,7 @@ def build(directory):
     if actual_group != [22, 23, 24, 25]:
         raise ValueError("SHARED_GROUP_MISMATCH")
     (directory / "questions.json").write_text(json.dumps(bank, indent=2) + "\n")
+    (directory / "report.json").write_text(json.dumps({"topic_flags": topic_flags}, indent=2) + "\n")
     write_preview(bank, directory)
     return bank
 
@@ -265,7 +350,7 @@ def main():
                 parser.exit(1, f"{error}\n")
             parser.exit(1, "PILOT_VALIDATION_FAILED\n")
         (args.output / "assets").mkdir(exist_ok=True)
-        for name in [*bank["assets"], "questions.json", "preview.html"]:
+        for name in [*bank["assets"], "questions.json", "preview.html", "report.json"]:
             (directory / name).replace(args.output / name)
     print(f"Questions: {len(bank['questions'])}; mixed-set keys: {len(bank['sets']['ets-mixed-1'])}")
     print("Shared chart group: 4 questions; visual review: pending")

@@ -6,6 +6,8 @@ from import_topics import CHAPTERS
 
 SET_NAMES = {
     "ets-mixed-1": "ETS Mixed Practice Set 1",
+    "ets-mixed-2": "ETS Mixed Practice Set 2",
+    "ets-mixed-3": "ETS Mixed Practice Set 3",
     "ets-arithmetic": "ETS Arithmetic",
     "ets-algebra": "ETS Algebra",
     "ets-geometry": "ETS Geometry",

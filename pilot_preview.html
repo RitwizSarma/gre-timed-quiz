@@ -284,19 +284,36 @@ function parseDecimal(value) {
   return scale >= 0 ? [numerator, 10n ** BigInt(scale)] : [numerator * 10n ** BigInt(-scale), 1n];
 }
 
+function equivalentNumber(actual, expected) {
+  return actual && expected && actual[0] * expected[1] === expected[0] * actual[1];
+}
+
+function correctNumberList(value, expectedValue) {
+  const expected = expectedValue.split(",").map(parseDecimal);
+  const actual = (value ?? "").split(",").map(parseDecimal);
+  if (actual.length !== expected.length) return false;
+  for (const number of actual) {
+    const index = expected.findIndex(candidate => equivalentNumber(number, candidate));
+    if (index === -1) return false;
+    expected.splice(index, 1);
+  }
+  return true;
+}
+
 function correctResponse(item, answer, saved) {
   if (item.type === "multi_select") {
     const selected = item.choice_ids.filter(id => saved[id] === true);
     return selected.length === answer.choice_ids.length && selected.every(id => answer.choice_ids.includes(id));
   }
   if (item.type !== "numeric_entry") return answer.choice_ids[0] === saved.selected;
+  if (item.response_format === "number-list") return correctNumberList(saved.Value, answer.value);
 
   const fraction = item.response_format === "fraction";
   const actual = fraction ? parseFraction(saved.Numerator, saved.Denominator) : parseDecimal(saved.Value);
   const expected = fraction
     ? parseFraction(...(answer.value.includes("/") ? answer.value.split("/") : [answer.value, "1"]))
     : parseDecimal(answer.value);
-  return actual && expected && actual[0] * expected[1] === expected[0] * actual[1];
+  return equivalentNumber(actual, expected);
 }
 
 function questionResult(item) {
@@ -368,7 +385,7 @@ function render() {
   }
   const chart = bank.shared_material[item.shared_material_id];
   const source = item.source;
-  const book = {ets: "ETS", manhattan: "Manhattan Prep"}[source.book] ?? "Source";
+  const book = {ets: "ETS", manhattan: "Manhattan Prep", bigbook: "GRE Big Book"}[source.book] ?? "Source";
   const pages = [...new Set((source.crops ?? [{page: source.page}]).map(crop => crop.page))];
   const pageLabel = pages.length > 1 ? `PDF pp. ${pages.join(", ")}` : `PDF p. ${pages[0]}`;
   const originalNumber = source.number == null ? "" : ` · Book question ${source.number}`;
@@ -397,9 +414,10 @@ function render() {
     input.name = input.type === "radio" ? item.id : field;
     input.autocomplete = "off";
     if (input.type === "text") {
-      input.inputMode = item.response_format === "fraction" ? "numeric" : "decimal";
+      const list = item.response_format === "number-list";
+      input.inputMode = list ? "text" : item.response_format === "fraction" ? "numeric" : "decimal";
       input.value = saved[field] ?? "";
-      label.append(field + " ", input);
+      label.append(list ? "Values (comma-separated) " : field + " ", input);
     } else {
       input.checked = input.type === "radio" ? saved.selected === field : Boolean(saved[field]);
       const text = item.type === "quantitative_comparison" ? `${field}. ${qcLabels[index]}` : field;
@@ -437,7 +455,7 @@ function render() {
     area.replaceChildren(fieldset, clear);
   }
   document.getElementById("calc-transfer").disabled =
-    item.type !== "numeric_entry" || item.response_format === "fraction";
+    item.type !== "numeric_entry" || item.response_format !== "number";
   updateQuestionSelector();
 }
 
@@ -720,7 +738,7 @@ function tick() {
 }
 
 if (timed) {
-  document.title = "GRE Quant Rehearsal";
+  document.title = timed.title ?? "GRE Quant Rehearsal";
   document.getElementById("page-title").textContent = document.title;
   const mode = document.getElementById("quiz-mode");
   const setField = document.getElementById("book-set-field");

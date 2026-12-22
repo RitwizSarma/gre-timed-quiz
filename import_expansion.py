@@ -1,6 +1,5 @@
 """Import the Quant expansion benchmark. Only structural diagnostics are printed."""
 from collections import Counter
-from dataclasses import dataclass
 from fractions import Fraction
 from functools import lru_cache
 from io import BytesIO
@@ -14,9 +13,10 @@ import tempfile
 
 from PIL import Image
 
+from ets_mixed import MIXED_BOUNDS, MIXED_CHARTS, topic_for_mixed
 from import_pilot import (
     CHOICES, FRACTION, MANY, NUMBER_ENTRY, ONE, QC, ROOT, Item, answer_for,
-    page_layout, read_keys, render, verify_anchor, write_preview,
+    anchors, layout, lines, mixed_explanations, read_keys, render, verify_anchor, write_preview,
 )
 
 DATA_GROUP = "ets-food-work-time"
@@ -64,6 +64,8 @@ ETS_SECTIONS = {
     "algebra": (ALGEBRA_BOUNDS, 7, range(14, 16), 16),
     "geometry": (GEOMETRY_BOUNDS, 5, range(11, 13), 13),
     "data-interpretation": (DATA_BOUNDS, 6, {13, 22}, float("inf")),
+    "mixed-2": (MIXED_BOUNDS["mixed-2"], 9, {18, 19, 25}, float("inf")),
+    "mixed-3": (MIXED_BOUNDS["mixed-3"], 9, {18, 19}, float("inf")),
 }
 # These chapter items continue before the first numbered anchor on the next page.
 SPAN_ENDS = {
@@ -72,29 +74,6 @@ SPAN_ENDS = {
 }
 # Some Manhattan items begin with a graphic positioned above their first word.
 MANHATTAN_STARTS = {23: 62, 29: 73, 34: 151, 38: 145}
-
-
-@dataclass(frozen=True)
-class Line:
-    x: float
-    y: float
-    bottom: float
-    text: str
-
-
-@lru_cache
-def layout(book, page):
-    return page_layout(book, page)
-
-
-@lru_cache
-def lines(book, page):
-    rows = []
-    for node in layout(book, page).iterfind(".//{*}line"):
-        words = " ".join(word.text or "" for word in node.iterfind("{*}word"))
-        rows.append(Line(float(node.get("xMin")), float(node.get("yMin")),
-                         float(node.get("yMax")), words))
-    return sorted(rows, key=lambda row: (row.y, row.x))
 
 
 @lru_cache
@@ -112,24 +91,6 @@ def ink_rows(book, page):
             sum(gray.crop((2, y, gray.width - 2, y + 1)).histogram()[:180]) > 2
             for y in range(gray.height)
         )
-
-
-def anchors(book, pages, expected):
-    found = {}
-    for page in pages:
-        for row in lines(book, page):
-            number = re.match(r"^(\d+)\.(?:\s|$)", row.text)
-            if not number or (book == "manhattan" and row.x > 20):
-                continue
-            n = int(number[1])
-            if n not in expected:
-                continue
-            if n in found:
-                raise ValueError(f"{book}:{page}:{n}: DUPLICATE_ANCHOR")
-            found[n] = (page, row)
-    if sorted(found) != list(expected):
-        raise ValueError(f"{book}: ANCHOR_COUNT_MISMATCH")
-    return found
 
 
 def trim(book, page, top, bottom):
@@ -197,6 +158,11 @@ def build(directory):
             "source": {"book": "ets", "page": page, "crop": box},
         }
         data_groups.update((number, name) for number in numbers)
+    for name, page, box in MIXED_CHARTS.values():
+        bank["shared_material"][name] = {
+            "image": crop(name, "ets", page, box),
+            "source": {"book": "ets", "page": page, "crop": box},
+        }
 
     chapters = (
         ("ets", "arithmetic", range(58, 64), range(1, 20), range(64, 65), "Arithmetic", None),
@@ -206,6 +172,8 @@ def build(directory):
          "Arithmetic", "Exponents and Roots"),
         ("ets", "data-interpretation", range(120, 131), range(1, 27), range(131, 132),
          "Data Analysis", None),
+        ("ets", "mixed-2", range(186, 196), range(1, 26), range(196, 197), None, None),
+        ("ets", "mixed-3", range(212, 222), range(1, 26), range(222, 223), None, None),
     )
     for book, section, pages, expected, answer_pages, topic, subtopic in chapters:
         special, qc_end, multiselect, numeric_start = ETS_SECTIONS.get(
@@ -222,6 +190,9 @@ def build(directory):
         ids = []
         exceptions = []
         adjusted = []
+        tag_flags = []
+        mixed = section in MIXED_CHARTS
+        explanations = mixed_explanations(section) if mixed else {}
         starts = {}
         if book == "manhattan":
             for n, (page, anchor) in found.items():
@@ -267,6 +238,8 @@ def build(directory):
                 kind = MANY
             elif n >= numeric_start or (section == "data-interpretation" and n in (14, 15)):
                 kind = FRACTION if not key[1] else NUMBER_ENTRY
+            elif mixed and (n in (20, 21) or (section == "mixed-3" and n == 25)):
+                kind = FRACTION if not key[1] else NUMBER_ENTRY
             elif book == "manhattan" and not key[1].startswith("("):
                 kind = NUMBER_ENTRY
             else:
@@ -296,11 +269,24 @@ def build(directory):
                 crops.append({"page": crop_page, "box": box})
             ids.append(item_id)
             group = data_groups.get(n) if section == "data-interpretation" else None
+            item_topic = topic
+            subtopics = ["Data Interpretation"] if group else [subtopic] if subtopic else []
+            topic_source = "chapter"
+            if mixed:
+                group = MIXED_CHARTS[section][0] if n >= 22 else None
+                choice_top = next((row.y for row in rows
+                                   if 20.5 <= row.x - anchor.x <= 29 and row.y > anchor.y
+                                   and re.match(r"^A(?:\s|$)", row.text)), bottom)
+                prompt = "\n".join(row.text for row in rows if row.y < choice_top and row.x < 470)
+                item_topic, subtopics, topic_source, needs_review = topic_for_mixed(
+                    prompt, group, explanations[n]
+                )
+                if needs_review:
+                    tag_flags.append({"id": item_id, "page": page, "reason": "AMBIGUOUS_TOPIC"})
             bank["questions"].append({
                 "id": item_id, "source": {"book": book, "section": section, "number": n,
                                           "page": page, "answer_page": answer_page, "crops": crops},
-                "topic": topic, "subtopics": ["Data Interpretation"] if group else [subtopic] if subtopic else [],
-                "topic_source": "chapter",
+                "topic": item_topic, "subtopics": subtopics, "topic_source": topic_source,
                 "type": NUMBER_ENTRY if kind == FRACTION else kind,
                 "response_format": answer.get("format"), "choice_ids": list(CHOICES[:count]),
                 "image": images[0], "images": images,
@@ -316,11 +302,14 @@ def build(directory):
             "questions": len(ids), "keys_matched": len(keys), "exceptions": exceptions,
             "automatic_gap_adjustments": adjusted,
             "items_with_exceptions": len({record["id"] for record in exceptions}),
+            "topic_flags": tag_flags,
         }
 
     expected_total = sum(len(chapter[3]) for chapter in chapters)
     assert len(bank["questions"]) == len({q["id"] for q in bank["questions"]}) == expected_total
     assert sum(q["shared_material_id"] == DATA_GROUP for q in bank["questions"]) == 4
+    assert all(sum(q["shared_material_id"] == name for q in bank["questions"]) == 4
+               for name, _, _ in MIXED_CHARTS.values())
     (directory / "questions.json").write_text(json.dumps(bank, indent=2) + "\n")
     write_preview(bank, directory)
     report = {

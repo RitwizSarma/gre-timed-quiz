@@ -1,4 +1,4 @@
-"""Import seven Manhattan Quant chapters locally and write a structural review report."""
+"""Import Manhattan Quant topic chapters locally and write a structural review report."""
 from collections import Counter
 from fractions import Fraction
 from functools import lru_cache
@@ -18,12 +18,17 @@ from import_pilot import CHOICES, MANY, NUMBER_ENTRY, ONE, QC, ROOT, run_pdf
 
 # Slug, chapter title, topic, first question page, first answer page, last answer page, count.
 CHAPTERS = (
+    ("algebra", "Algebra", "Algebra", 312, 321, 333, 55),
+    ("inequalities", "Inequalities and Absolute Values", "Algebra", 337, 348, 367, 55),
+    ("functions-sequences", "Functions, Formulas, and Sequences", "Algebra", 371, 384, 407, 73),
     ("percents", "Percents", "Arithmetic", 446, 459, 486, 79),
     ("rates-work", "Rates and Work", "Arithmetic", 608, 617, 635, 45),
     ("ratios", "Ratios", "Arithmetic", 659, 672, 694, 64),
     ("averages", "Averages, Weighted Averages, Median, and Mode", "Data Analysis", 698, 708, 723, 48),
     ("standard-deviation", "Standard Deviation and Normal Distribution", "Data Analysis", 727, 738, 750, 46),
     ("probability-counting", "Probability, Combinatorics, and Overlapping Sets", "Data Analysis", 754, 765, 782, 61),
+    ("circles-cylinders", "Circles and Cylinders", "Geometry", 849, 860, 867, 34),
+    ("triangles", "Triangles", "Geometry", 871, 892, 917, 56),
     ("coordinate-geometry", "Coordinate Geometry", "Geometry", 921, 933, 947, 33),
 )
 BOOK = "manhattan"
@@ -39,8 +44,12 @@ ROMAN_PREFIX = re.compile(
 ROMAN_OPTION = re.compile(rf"^\(?({ROMAN_TOKEN})(?:\.|\)|:)(?:\s|$)")
 NUMBER = r"[+-]?(?:(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?|\.\d+)"
 NUMERIC_KEY = re.compile(rf"^({NUMBER})(?:\s*/\s*({NUMBER}))?(?=\s|[%.,;:)]|$)")
-# Overrides cover the one question with an indented number in this chapter.
-ANCHOR_OVERRIDES = {("coordinate-geometry", 10): (924, 542), ("ratios", 51): (668, 291)}
+LIST_KEY = re.compile(rf"^({NUMBER}(?:(?:,\s+(?:and\s+)?|\s+and\s+){NUMBER})+)(?=[.\s]|$)")
+# Overrides cover numbers that are indented or lack a detectable separator.
+ANCHOR_OVERRIDES = {
+    ("coordinate-geometry", 10): (924, 542), ("ratios", 51): (668, 291),
+    ("triangles", 5): (873, 98),
+}
 
 
 def text(value):
@@ -156,7 +165,7 @@ def letter_options(rows):
     return labels if labels == list(CHOICES[:len(labels)]) else []
 
 
-def parse_answer(key, rows):
+def parse_answer(key, rows, allow_numeric_list=False):
     qc = any(row.text.startswith("Quantity A") for row in rows)
     letter = LETTERS.match(key)
     if letter:
@@ -177,6 +186,12 @@ def parse_answer(key, rows):
             printed = [m[1] for row in rows if (m := ROMAN_OPTION.match(row.text))]
             length = max(ROMAN_LABELS.index(label) + 1 for label in result + printed)
             return MANY, list(ROMAN_LABELS[:max(3, length)]), {"choice_ids": result}, "roman-statements"
+
+    if allow_numeric_list:
+        match = LIST_KEY.match(key)
+        if match:
+            values = [value.replace(",", "") for value in re.findall(NUMBER, match[1])]
+            return NUMBER_ENTRY, [], {"value": ", ".join(values), "format": "number-list"}, "printed"
 
     match = NUMERIC_KEY.match(key.removeprefix("$"))
     if match:
@@ -211,7 +226,8 @@ def build(directory):
                 if answer_page is None:
                     raise ValueError("MISSING_KEY")
                 rows = [row for p, top, bottom in parts for row in lines(BOOK, p) if top <= row.y < bottom]
-                kind, options, answer, source = parse_answer(key, rows)
+                allow_numeric_list = slug == "inequalities" and n in (11, 20, 43)
+                kind, options, answer, source = parse_answer(key, rows, allow_numeric_list)
             except (ValueError, ZeroDivisionError) as error:
                 code = str(error) if re.fullmatch(r"[A-Z_]+", str(error)) else "INVALID_KEY"
                 report["held"].append({"id": qid, "page": page, "key_page": answer_page, "reason": code})
